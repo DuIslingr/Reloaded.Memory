@@ -70,6 +70,16 @@ internal abstract class ThrowHelpers
         $"Unable to change permissions for the following memory address {memoryAddress} of size {size} and permission {newProtection}. Error: {result}. SetLastError: {Marshal.GetLastWin32Error()}");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowMemoryPermissionExceptionPosix(nuint memoryAddress, nuint size, nuint newProtection,
+        int result) => throw new MemoryPermissionException(
+        $"Unable to change permissions for the following memory address {memoryAddress} of size {size} and permission {newProtection}. Error: {result}. SetLastError: {Marshal.GetLastWin32Error()}");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowMemoryPermissionExceptionNegativeSize(nuint memoryAddress, int size, nuint newProtection)
+        => throw new MemoryPermissionException(
+            $"Unable to change permissions for the following memory address {memoryAddress} of size {size} and permission {newProtection}. The size is negative.");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static void ThrowArgumentOutOfRangeException(int length, int sourceIndex, int destinationIndex,
         int sourceArrayLength, int fixedArrayPtrCount)
     {

@@ -104,7 +104,7 @@ internal static unsafe class ProtectedAccess
             return false;
 
         regions = regions.Slice(0, count);
-        SetProtection(item, address, size, newProtection);
+        SetProtection(item, address, (nuint)size, newProtection);
 
         originalProtection = regions[0].Protection;
         foreach (MemoryRegion region in regions)
@@ -125,15 +125,18 @@ internal static unsafe class ProtectedAccess
     /// <typeparam name="TMemory">Memory source.</typeparam>
     /// <param name="item">Memory source.</param>
     /// <param name="address">Start of the range.</param>
-    /// <param name="size">Length of the range.</param>
+    /// <param name="size">
+    ///     Length of the range. Unix ranges are rounded out to whole pages and can exceed int.MaxValue; other
+    ///     ranges are not rounded and fit in an int.
+    /// </param>
     /// <param name="protection">Platform specific protection to apply.</param>
-    internal static void SetProtection<TMemory>(TMemory item, nuint address, int size, nuint protection)
+    internal static void SetProtection<TMemory>(TMemory item, nuint address, nuint size, nuint protection)
         where TMemory : ICanChangeMemoryProtection
     {
         if (typeof(TMemory) == typeof(Memory) && !Polyfills.IsWindows())
             Memory.SetProtectionUnix(address, size, protection);
         else
-            item.ChangeProtectionRaw(address, size, protection);
+            item.ChangeProtectionRaw(address, (int)size, protection);
     }
 
     private static bool TryGetProcess<TMemory>(TMemory item, out nint process)

@@ -28,7 +28,7 @@ internal struct MemoryRegion
         Protection = protection;
     }
 
-    public int Size => (int)(End - Start);
+    public nuint Size => End - Start;
 }
 
 /// <summary>

@@ -39,7 +39,7 @@ public readonly struct DisposableMemoryProtection<TProtector> : IDisposable wher
     {
         if (RegionsToRestore == null)
         {
-            ProtectedAccess.SetProtection(Protector, MemoryAddress, Size, OriginalProtection);
+            ProtectedAccess.SetProtection(Protector, MemoryAddress, (nuint)Size, OriginalProtection);
             return;
         }
 

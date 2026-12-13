@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using Reloaded.Memory.Enums;
+using Reloaded.Memory.Exceptions;
 using Reloaded.Memory.Interfaces;
 using Reloaded.Memory.Native.Unix;
 using Reloaded.Memory.Native.Windows;
@@ -174,6 +175,30 @@ public unsafe class ProtectionRestoreTests
 
             Assert.Equal(42, BitConverter.ToInt32(buffer, 0));
             Assert.Equal(MemoryProtection.Read, GetProtection(alloc.Address));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
+    public void ChangeProtectionRaw_EmptyOrNegativeSizeAtUnalignedAddress_DoesNotChangePage()
+    {
+        if (!Polyfills.IsLinux())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)PageSize);
+        try
+        {
+            var before = GetProtection(alloc.Address);
+            var readOnly = MemoryProtection.Read.ToCurrentPlatform();
+            memory.ChangeProtectionRaw(alloc.Address + 1, 0, readOnly);
+            Assert.Equal(before, GetProtection(alloc.Address));
+
+            Assert.Throws<MemoryPermissionException>(() => memory.ChangeProtectionRaw(alloc.Address + 1, -1, readOnly));
+            Assert.Equal(before, GetProtection(alloc.Address));
         }
         finally
         {
