@@ -282,7 +282,7 @@ public unsafe struct MarshalledFixedArrayPtr<
         if (length < 0 || sourceIndex < 0 || sourceIndex + length > Count || destinationIndex < 0 ||
             destinationIndex + length > destinationArray.Length)
             ThrowHelpers.ThrowArgumentOutOfRangeException(length, sourceIndex, destinationIndex,
-                destinationArray.Length, Count);
+                Count, destinationArray.Length);
 
         for (var x = 0; x < length; x++)
             destinationArray[destinationIndex + x] = Get(sourceIndex + x);
@@ -348,7 +348,7 @@ public unsafe struct MarshalledFixedArrayPtr<
         if (length < 0 || sourceIndex < 0 || sourceIndex + length > Count || destinationIndex < 0 ||
             destinationIndex + length > destinationArray.Length)
             ThrowHelpers.ThrowArgumentOutOfRangeException(length, sourceIndex, destinationIndex,
-                destinationArray.Length, Count);
+                Count, destinationArray.Length);
 
         for (var x = 0; x < length; x++)
             destinationArray[destinationIndex + x] = Get(source, sourceIndex + x);

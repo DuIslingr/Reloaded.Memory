@@ -76,5 +76,8 @@ internal abstract class ThrowHelpers
 
         if (destinationIndex < 0 || destinationIndex + length > fixedArrayPtrCount)
             throw new ArgumentOutOfRangeException(nameof(destinationIndex), "Invalid destination index.");
+
+        // Callers only get here after their own range check failed, so never return to them.
+        throw new ArgumentOutOfRangeException(nameof(length), "Invalid range.");
     }
 }

@@ -152,6 +152,31 @@ public unsafe class FixedArrayPtrTests
     }
 
     [Fact]
+    public void CopyTo_SourceRangePastCount_Throws()
+    {
+        // Backing storage is larger than Count so an unchecked copy would silently read past the array.
+        var backing = new[] { 1, 2, 3, 4 };
+        var destinationArray = new int[2];
+
+        fixed (int* ptr = backing)
+        {
+            var memory = new Reloaded.Memory.Memory();
+            int* p = ptr;
+
+            Action copy = () => new FixedArrayPtr<int>(p, 1).CopyTo(destinationArray.AsSpan(), 1, 1, 0);
+            Action copyLength = () => new FixedArrayPtr<int>(p, 1).CopyTo(destinationArray.AsSpan(), 2);
+            Action copySource = () => new FixedArrayPtr<int>(p, 1).CopyTo(memory, destinationArray.AsSpan(), 1, 1, 0);
+            Action copySourceLength = () => new FixedArrayPtr<int>(p, 1).CopyTo(memory, destinationArray.AsSpan(), 2);
+
+            copy.Should().Throw<ArgumentOutOfRangeException>();
+            copyLength.Should().Throw<ArgumentOutOfRangeException>();
+            copySource.Should().Throw<ArgumentOutOfRangeException>();
+            copySourceLength.Should().Throw<ArgumentOutOfRangeException>();
+            destinationArray.Should().Equal(0, 0);
+        }
+    }
+
+    [Fact]
     public void IndexOf()
     {
         var sourceArray = new[] { 1, 2, 3, 4, 5 };
