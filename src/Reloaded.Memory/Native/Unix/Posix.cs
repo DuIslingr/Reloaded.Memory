@@ -153,12 +153,13 @@ public static partial class Posix
     /// <param name="remoteIov">Remote memory address.</param>
     /// <param name="localIov">Local memory address.</param>
     /// <param name="numBytes">Memory size.</param>
-    /// <returns>True on success, else false.</returns>
+    /// <returns>True if all <paramref name="numBytes" /> bytes were read, else false.</returns>
     public static unsafe bool process_vm_readv_k32_2(nint processId, nuint remoteIov, nuint localIov, nuint numBytes)
     {
         IoVec local = new() { iov_base = localIov, iov_len = numBytes };
         IoVec remote = new() { iov_base = remoteIov, iov_len = numBytes };
-        return process_vm_readv((int)processId, &local, 1, &remote, 1, 0) != new IntPtr(-1);
+        // A partial transfer (e.g. the range runs into an unmapped page) returns the bytes copied, not -1.
+        return process_vm_readv((int)processId, &local, 1, &remote, 1, 0) == (nint)numBytes;
     }
 
     /// <summary>
@@ -171,11 +172,12 @@ public static partial class Posix
     /// <param name="remoteIov">Local memory address.</param>
     /// <param name="localIov">Remote memory address.</param>
     /// <param name="numBytes">Memory size.</param>
-    /// <returns>True on success, else false.</returns>
+    /// <returns>True if all <paramref name="numBytes" /> bytes were written, else false.</returns>
     public static unsafe bool process_vm_writev_k32(nint processId, nuint remoteIov, nuint localIov, nuint numBytes)
     {
         IoVec remote = new() { iov_base = remoteIov, iov_len = numBytes };
         IoVec local = new() { iov_base = localIov, iov_len = numBytes };
-        return process_vm_writev((int)processId, &local, 1, &remote, 1, 0) != new IntPtr(-1);
+        // A partial transfer (e.g. the range runs into a read-only page) returns the bytes copied, not -1.
+        return process_vm_writev((int)processId, &local, 1, &remote, 1, 0) == (nint)numBytes;
     }
 }
