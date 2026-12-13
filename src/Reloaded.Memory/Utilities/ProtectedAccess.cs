@@ -1,14 +1,83 @@
+using System.Diagnostics;
+using Reloaded.Memory.Enums;
 using Reloaded.Memory.Interfaces;
+using Reloaded.Memory.Native.Unix;
 
 namespace Reloaded.Memory.Utilities;
 
 /// <summary>
-///     Implementation of ChangeProtectionDisposable for sources whose current page
+///     Implementation of SafeRead/SafeWrite and ChangeProtectionDisposable for sources whose current page
 ///     protection can be looked up (<see cref="Memory" /> and, on Windows, <see cref="ExternalMemory" />).
 /// </summary>
 #pragma warning disable CA1416 // This API requires the operating system version to be checked
 internal static unsafe class ProtectedAccess
 {
+    private static int _currentProcessId;
+
+    /// <summary>
+    ///     Reads or writes <paramref name="data" />, changing protection only on the parts of the range that
+    ///     lack the needed access, and restoring each of those parts to its own original protection.
+    /// </summary>
+    /// <typeparam name="TMemory">Memory source.</typeparam>
+    /// <param name="item">Memory source.</param>
+    /// <param name="address">Start of the range.</param>
+    /// <param name="data">Data to write, or buffer to read into.</param>
+    /// <param name="write">True to write, false to read.</param>
+    /// <returns>False if the current protection could not be looked up; nothing was done and the caller should use the old path.</returns>
+    internal static bool TryAccess<TMemory>(TMemory item, nuint address, Span<byte> data, bool write)
+        where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
+    {
+        if (data.Length == 0 || !TryGetProcess(item, out var process))
+            return false;
+
+        // Looking up protection on Linux means reading /proc/self/maps, which costs far more than a syscall.
+        // process_vm_readv/writev on our own process copy without faulting and fail on pages that lack
+        // access, so try that first and only look up protection when it fails.
+        if (typeof(TMemory) == typeof(Memory) && Polyfills.IsLinux() && TryCopyLinux(address, data, write))
+            return true;
+
+        Span<MemoryRegion> regions = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
+        var count = MemoryRegions.Query(process, address, data.Length, regions);
+        if (count <= 0)
+            return false;
+
+        regions = regions.Slice(0, count);
+        var needsChange = false;
+        foreach (MemoryRegion region in regions)
+            needsChange |= !HasAccess(region.Protection, write);
+
+        if (!needsChange)
+        {
+            Access(item, address, data, write);
+            return true;
+        }
+
+        var readWriteExecute = MemoryProtection.ReadWriteExecute.ToCurrentPlatform();
+        var changed = 0;
+        try
+        {
+            for (; changed < regions.Length; changed++)
+            {
+                MemoryRegion region = regions[changed];
+                if (!HasAccess(region.Protection, write))
+                    SetProtection(item, region.Start, region.Size, readWriteExecute);
+            }
+
+            Access(item, address, data, write);
+        }
+        finally
+        {
+            for (var x = 0; x < changed; x++)
+            {
+                MemoryRegion region = regions[x];
+                if (!HasAccess(region.Protection, write))
+                    SetProtection(item, region.Start, region.Size, region.Protection);
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>
     ///     Changes protection of the whole range and records what each part had before, so it can be restored.
     /// </summary>
@@ -83,6 +152,40 @@ internal static unsafe class ProtectedAccess
 
         process = 0;
         return false;
+    }
+
+    private static bool HasAccess(nuint protection, bool write)
+        => write ? MemoryRegions.IsWritable(protection) : MemoryRegions.IsReadable(protection);
+
+    private static void Access<TMemory>(TMemory item, nuint address, Span<byte> data, bool write)
+        where TMemory : ICanReadWriteMemory
+    {
+        if (write)
+            item.WriteRaw(address, data);
+        else
+            item.ReadRaw(address, data);
+    }
+
+    private static bool TryCopyLinux(nuint address, Span<byte> data, bool write)
+    {
+        var processId = _currentProcessId;
+        if (processId == 0)
+        {
+#if NET5_0_OR_GREATER
+            processId = Environment.ProcessId;
+#else
+            using (var process = Process.GetCurrentProcess())
+                processId = process.Id;
+#endif
+            _currentProcessId = processId;
+        }
+
+        fixed (byte* dataPtr = data)
+        {
+            return write
+                ? Posix.process_vm_writev_k32(processId, address, (nuint)dataPtr, (nuint)data.Length)
+                : Posix.process_vm_readv_k32_2(processId, address, (nuint)dataPtr, (nuint)data.Length);
+        }
     }
 }
 #pragma warning restore CA1416

@@ -100,7 +100,8 @@ public static class CanChangeMemoryProtectionExtensions
     }
 
     /// <summary>
-    ///     Writes data to the specified memory address, temporarily changing the memory permissions to read/write/execute.
+    ///     Writes data to the specified memory address, temporarily changing the memory permissions to read/write/execute
+    ///     where the memory is not already writable.
     /// </summary>
     /// <param name="item">
     ///     Item inheriting from both <see cref="ICanChangeMemoryProtection" /> and
@@ -116,13 +117,17 @@ public static class CanChangeMemoryProtectionExtensions
     public static void SafeWrite<TMemory>(this TMemory item, nuint memoryAddress, Span<byte> data)
         where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
     {
+        if (ProtectedAccess.TryAccess(item, memoryAddress, data, true))
+            return;
+
         using DisposableMemoryProtection<TMemory> permissions =
             item.ChangeProtectionDisposable(memoryAddress, data.Length, MemoryProtection.ReadWriteExecute);
         item.WriteRaw(memoryAddress, data);
     }
 
     /// <summary>
-    ///     Reads data into the span, temporarily changing the memory permissions to read/write/execute.
+    ///     Reads data into the span, temporarily changing the memory permissions to read/write/execute
+    ///     where the memory is not already readable.
     /// </summary>
     /// <param name="item">
     ///     Item inheriting from both <see cref="ICanChangeMemoryProtection" /> and
@@ -138,6 +143,9 @@ public static class CanChangeMemoryProtectionExtensions
     public static void SafeRead<TMemory>(this TMemory item, nuint memoryAddress, Span<byte> data)
         where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
     {
+        if (ProtectedAccess.TryAccess(item, memoryAddress, data, false))
+            return;
+
         using DisposableMemoryProtection<TMemory> permissions =
             item.ChangeProtectionDisposable(memoryAddress, data.Length, MemoryProtection.ReadWriteExecute);
         item.ReadRaw(memoryAddress, data);
