@@ -1,0 +1,212 @@
+using System;
+using System.Globalization;
+using System.IO;
+using Reloaded.Memory.Enums;
+using Reloaded.Memory.Interfaces;
+using Reloaded.Memory.Native.Unix;
+using Reloaded.Memory.Native.Windows;
+using Reloaded.Memory.Structs;
+using Reloaded.Memory.Utilities;
+using Xunit;
+using MemoryApi = Reloaded.Memory.Memory;
+
+namespace Reloaded.Memory.Tests.Tests.Memory;
+
+/// <summary>
+///     Checks that SafeRead/SafeWrite/ChangeProtectionDisposable put back the protection each page had,
+///     using the operating system's own view of the pages.
+/// </summary>
+#pragma warning disable CA1416 // Validate platform compatibility
+public unsafe class ProtectionRestoreTests
+{
+    private static readonly int PageSize = Environment.SystemPageSize;
+
+    [Fact]
+    public void ChangeProtection_ReturnsPreviousProtection()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * 2));
+        try
+        {
+            memory.ChangeProtection(alloc.Address, PageSize, MemoryProtection.Read);
+
+            // Unaligned address, as used when patching code.
+            var old = memory.ChangeProtection(alloc.Address + 3, 8, MemoryProtection.ReadWriteExecute);
+            Assert.Equal(MemoryProtection.Read.ToCurrentPlatform(), old);
+            Assert.Equal(MemoryProtection.ReadWriteExecute, GetProtection(alloc.Address));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
+    public void SafeWrite_UnalignedReadOnly_WritesAndRestores()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * 2));
+        try
+        {
+            memory.ChangeProtection(alloc.Address, PageSize * 2, MemoryProtection.Read);
+
+            var data = new byte[] { 1, 2, 3, 4 };
+            memory.SafeWrite(alloc.Address + 5, data);
+
+            Assert.Equal(data, new ReadOnlySpan<byte>((void*)(alloc.Address + 5), data.Length).ToArray());
+            Assert.Equal(MemoryProtection.Read, GetProtection(alloc.Address));
+            Assert.Equal(MemoryProtection.Read, GetProtection(alloc.Address + (nuint)PageSize));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
+    public void SafeRead_NoAccessPage_ReadsAndRestores()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)PageSize);
+        try
+        {
+            *(int*)(alloc.Address + 8) = 0x12345678;
+            nuint noAccess = Polyfills.IsWindows()
+                ? (nuint)Kernel32.MEM_PROTECTION.PAGE_NOACCESS
+                : (nuint)UnixMemoryProtection.PROT_NONE;
+            memory.ChangeProtectionRaw(alloc.Address, PageSize, noAccess);
+
+            var buffer = new byte[4];
+            memory.SafeRead(alloc.Address + 8, buffer);
+
+            Assert.Equal(0x12345678, BitConverter.ToInt32(buffer, 0));
+            Assert.Equal((MemoryProtection)0, GetProtection(alloc.Address));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
+    public void SafeRead_ReadablePage_KeepsProtection()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)PageSize);
+        try
+        {
+            *(int*)alloc.Address = 42;
+            memory.ChangeProtection(alloc.Address, PageSize, MemoryProtection.Read);
+
+            var buffer = new byte[4];
+            memory.SafeRead(alloc.Address, buffer);
+
+            Assert.Equal(42, BitConverter.ToInt32(buffer, 0));
+            Assert.Equal(MemoryProtection.Read, GetProtection(alloc.Address));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
+    public void LinuxRegionLookup_IoctlAndTextParser_Agree()
+    {
+        if (!Polyfills.IsLinux())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * 3));
+        var wasUnavailable = MemoryRegions.ProcmapQueryUnavailable;
+        try
+        {
+            memory.ChangeProtection(alloc.Address, PageSize, MemoryProtection.Read);
+            memory.ChangeProtection(alloc.Address + (nuint)PageSize, PageSize, MemoryProtection.ReadWriteExecute);
+            memory.ChangeProtection(alloc.Address + (nuint)(PageSize * 2), PageSize,
+                MemoryProtection.Read | MemoryProtection.Write);
+
+            Span<MemoryRegion> fromIoctl = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
+            Span<MemoryRegion> fromText = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
+            var ioctlCount = MemoryRegions.Query(0, alloc.Address + 1, PageSize * 3 - 2, fromIoctl);
+            MemoryRegions.ProcmapQueryUnavailable = true;
+            var textCount = MemoryRegions.Query(0, alloc.Address + 1, PageSize * 3 - 2, fromText);
+
+            Assert.Equal(3, textCount);
+            Assert.Equal(textCount, ioctlCount);
+            for (var x = 0; x < textCount; x++)
+            {
+                Assert.Equal(fromText[x].Start, fromIoctl[x].Start);
+                Assert.Equal(fromText[x].End, fromIoctl[x].End);
+                Assert.Equal(fromText[x].Protection, fromIoctl[x].Protection);
+            }
+
+            Assert.Equal(alloc.Address, fromText[0].Start);
+            Assert.Equal((nuint)UnixMemoryProtection.PROT_READ, fromText[0].Protection);
+            Assert.Equal(alloc.Address + (nuint)(PageSize * 3), fromText[2].End);
+        }
+        finally
+        {
+            MemoryRegions.ProcmapQueryUnavailable = wasUnavailable;
+            memory.Free(alloc);
+        }
+    }
+
+    private static bool CanCheckProtection() => Polyfills.IsWindows() || Polyfills.IsLinux();
+
+    // Reads the current protection straight from the OS, independently of the code under test.
+    private static MemoryProtection GetProtection(nuint address)
+    {
+        if (Polyfills.IsWindows())
+        {
+            Kernel32.MEMORY_BASIC_INFORMATION info;
+            Assert.NotEqual((nuint)0, Kernel32.VirtualQueryEx(new IntPtr(-1), address, &info,
+                (nuint)sizeof(Kernel32.MEMORY_BASIC_INFORMATION)));
+
+            return (Kernel32.MEM_PROTECTION)info.Protect switch
+            {
+                Kernel32.MEM_PROTECTION.PAGE_NOACCESS => 0,
+                Kernel32.MEM_PROTECTION.PAGE_READONLY => MemoryProtection.Read,
+                Kernel32.MEM_PROTECTION.PAGE_READWRITE => MemoryProtection.Read | MemoryProtection.Write,
+                Kernel32.MEM_PROTECTION.PAGE_EXECUTE => MemoryProtection.Execute,
+                Kernel32.MEM_PROTECTION.PAGE_EXECUTE_READ => MemoryProtection.Read | MemoryProtection.Execute,
+                Kernel32.MEM_PROTECTION.PAGE_EXECUTE_READWRITE => MemoryProtection.ReadWriteExecute,
+                _ => throw new InvalidOperationException($"Unexpected protection {info.Protect}")
+            };
+        }
+
+        foreach (var line in File.ReadAllLines("/proc/self/maps"))
+        {
+            var dash = line.IndexOf('-');
+            var space = line.IndexOf(' ');
+            var start = ulong.Parse(line.Substring(0, dash), NumberStyles.HexNumber);
+            var end = ulong.Parse(line.Substring(dash + 1, space - dash - 1), NumberStyles.HexNumber);
+            if (address < start || address >= end)
+                continue;
+
+            MemoryProtection result = 0;
+            if (line[space + 1] == 'r')
+                result |= MemoryProtection.Read;
+            if (line[space + 2] == 'w')
+                result |= MemoryProtection.Write;
+            if (line[space + 3] == 'x')
+                result |= MemoryProtection.Execute;
+            return result;
+        }
+
+        throw new InvalidOperationException($"Address {address:X} is not mapped.");
+    }
+}
+#pragma warning restore CA1416 // Validate platform compatibility

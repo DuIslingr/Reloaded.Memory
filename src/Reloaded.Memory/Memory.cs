@@ -160,15 +160,33 @@ public unsafe partial struct Memory : ICanReadWriteMemory, ICanAllocateMemory, I
 
         if (Polyfills.IsLinux() || Polyfills.IsMacOS())
         {
-            var result = Posix.mprotect(memoryAddress, (nuint)size, (UnixMemoryProtection)newProtection);
-            if (result != 0)
-                ThrowHelpers.ThrowMemoryPermissionExceptionPosix(memoryAddress, size, newProtection, result);
-
-            return newProtection;
+            // mprotect does not report the old protection, so look it up first (first page, like VirtualProtect).
+            // If it can't be found, fall back to the old behaviour of returning the requested value.
+            nuint oldProtection = MemoryRegions.GetUnixProtection(memoryAddress) ?? newProtection;
+            SetProtectionUnix(memoryAddress, size, newProtection);
+            return oldProtection;
         }
 
         ThrowHelpers.ThrowPlatformNotSupportedException();
         return UIntPtr.Zero;
+    }
+
+    /// <summary>
+    ///     Calls mprotect on every page touched by the given range.
+    /// </summary>
+    /// <param name="memoryAddress">Start of the range; need not be page aligned.</param>
+    /// <param name="size">Length of the range.</param>
+    /// <param name="newProtection">New <see cref="UnixMemoryProtection" /> value.</param>
+    internal static void SetProtectionUnix(nuint memoryAddress, int size, nuint newProtection)
+    {
+        // mprotect fails with EINVAL unless the address is page aligned.
+        var pageMask = (nuint)Environment.SystemPageSize - 1;
+        var alignedAddress = memoryAddress & ~pageMask;
+        var alignedSize = (nuint)size + (memoryAddress - alignedAddress);
+
+        var result = Posix.mprotect(alignedAddress, alignedSize, (UnixMemoryProtection)newProtection);
+        if (result != 0)
+            ThrowHelpers.ThrowMemoryPermissionExceptionPosix(memoryAddress, size, newProtection, result);
     }
 
     #endregion ICanChangeMemoryProtection

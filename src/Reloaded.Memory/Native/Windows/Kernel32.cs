@@ -782,6 +782,41 @@ public static partial class Kernel32
         out MEM_PROTECTION lpflOldProtect);
 #endif
 
+    /// <summary>
+    ///     Retrieves information about a range of pages within the virtual address space of a specified process.
+    /// </summary>
+    /// <param name="hProcess">Handle of the process to query.</param>
+    /// <param name="lpAddress">Address to query.</param>
+    /// <param name="lpBuffer">Receives the information.</param>
+    /// <param name="dwLength">Size of <paramref name="lpBuffer" />.</param>
+    /// <returns>Number of bytes written to <paramref name="lpBuffer" />, or 0 on failure.</returns>
+    [SuppressUnmanagedCodeSecurity]
+#if NET7_0_OR_GREATER
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    internal static unsafe partial nuint VirtualQueryEx(IntPtr hProcess, UIntPtr lpAddress,
+        MEMORY_BASIC_INFORMATION* lpBuffer, UIntPtr dwLength);
+#else
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern unsafe nuint VirtualQueryEx(IntPtr hProcess, UIntPtr lpAddress,
+        MEMORY_BASIC_INFORMATION* lpBuffer, UIntPtr dwLength);
+#endif
+
+    /// <summary>
+    ///     Information about a range of pages, filled by <see cref="VirtualQueryEx" />.
+    ///     Natural alignment gives the right layout for both 32-bit and 64-bit processes.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MEMORY_BASIC_INFORMATION
+    {
+        public nuint BaseAddress;
+        public nuint AllocationBase;
+        public uint AllocationProtect;
+        public nuint RegionSize;
+        public uint State;
+        public uint Protect;
+        public uint Type;
+    }
+
     /// <summary>The type of memory allocation.</summary>
     [Flags]
     public enum MEM_ALLOCATION_TYPE : uint
