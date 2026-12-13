@@ -343,9 +343,20 @@ public unsafe class ProtectionRestoreTests
             memory.ChangeProtection(alloc.Address + (nuint)(PageSize * 2), PageSize,
                 MemoryProtection.Read | MemoryProtection.Write);
 
+            // Call the ioctl backend directly: Query would quietly fall back to the text parser if the
+            // request were broken, and the comparison below would then compare the parser with itself.
             Span<MemoryRegion> fromIoctl = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
             Span<MemoryRegion> fromText = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
-            var ioctlCount = MemoryRegions.Query(0, alloc.Address + 1, PageSize * 3 - 2, fromIoctl);
+            var ioctlCount = MemoryRegions.QueryLinuxIoctl(alloc.Address, alloc.Address + (nuint)(PageSize * 3),
+                fromIoctl);
+            if (ioctlCount == MemoryRegions.UseTextParser)
+            {
+                // PROCMAP_QUERY arrived in Linux 6.11; on a newer kernel the ioctl must work.
+                Assert.True(Environment.OSVersion.Version < new Version(6, 11),
+                    $"PROCMAP_QUERY failed on kernel {Environment.OSVersion.Version}.");
+                return;
+            }
+
             MemoryRegions.ProcmapQueryUnavailable = true;
             var textCount = MemoryRegions.Query(0, alloc.Address + 1, PageSize * 3 - 2, fromText);
 

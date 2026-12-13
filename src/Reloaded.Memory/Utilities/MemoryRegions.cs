@@ -287,10 +287,10 @@ internal static unsafe class MemoryRegions
         return count;
     }
 
-    private const int UseTextParser = -2;
+    internal const int UseTextParser = -2;
 
     // Asks the kernel for each VMA directly; far cheaper than generating and parsing the text of /proc/self/maps.
-    private static int QueryLinuxIoctl(nuint start, nuint end, Span<MemoryRegion> regions)
+    internal static int QueryLinuxIoctl(nuint start, nuint end, Span<MemoryRegion> regions)
     {
         const int ebadf = 9;
         const int enotty = 25;
