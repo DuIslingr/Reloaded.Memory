@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using Reloaded.Memory.Enums;
 using Reloaded.Memory.Interfaces;
 using Reloaded.Memory.Native.Unix;
@@ -52,6 +53,7 @@ internal static unsafe class ProtectedAccess
 
         var readWriteExecute = MemoryProtection.ReadWriteExecute.ToCurrentPlatform();
         var changed = 0;
+        Exception? accessError = null;
         try
         {
             for (; changed < regions.Length; changed++)
@@ -63,15 +65,35 @@ internal static unsafe class ProtectedAccess
 
             Access(item, address, data, write);
         }
-        finally
+        catch (Exception e)
         {
-            for (var x = 0; x < changed; x++)
+            accessError = e;
+        }
+
+        // Try every part even if one fails (e.g. it was unmapped meanwhile), so no other part keeps the
+        // temporary protection. An error from the access itself takes precedence over one from restoring.
+        Exception? restoreError = null;
+        for (var x = 0; x < changed; x++)
+        {
+            MemoryRegion region = regions[x];
+            if (HasAccess(region.Protection, write))
+                continue;
+
+            try
             {
-                MemoryRegion region = regions[x];
-                if (!HasAccess(region.Protection, write))
-                    SetProtection(item, region.Start, region.Size, region.Protection);
+                SetProtection(item, region.Start, region.Size, region.Protection);
+            }
+            catch (Exception e)
+            {
+                restoreError ??= e;
             }
         }
+
+        if (accessError != null)
+            ExceptionDispatchInfo.Capture(accessError).Throw();
+
+        if (restoreError != null)
+            ExceptionDispatchInfo.Capture(restoreError).Throw();
 
         return true;
     }

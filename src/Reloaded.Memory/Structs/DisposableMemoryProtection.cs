@@ -1,4 +1,5 @@
-﻿using Reloaded.Memory.Interfaces;
+﻿using System.Runtime.ExceptionServices;
+using Reloaded.Memory.Interfaces;
 using Reloaded.Memory.Utilities;
 
 namespace Reloaded.Memory.Structs;
@@ -43,7 +44,21 @@ public readonly struct DisposableMemoryProtection<TProtector> : IDisposable wher
             return;
         }
 
+        // Try every part even if one fails (e.g. it was unmapped meanwhile), then report the first failure.
+        Exception? error = null;
         foreach (MemoryRegion region in RegionsToRestore)
-            ProtectedAccess.SetProtection(Protector, region.Start, region.Size, region.Protection);
+        {
+            try
+            {
+                ProtectedAccess.SetProtection(Protector, region.Start, region.Size, region.Protection);
+            }
+            catch (Exception e)
+            {
+                error ??= e;
+            }
+        }
+
+        if (error != null)
+            ExceptionDispatchInfo.Capture(error).Throw();
     }
 }

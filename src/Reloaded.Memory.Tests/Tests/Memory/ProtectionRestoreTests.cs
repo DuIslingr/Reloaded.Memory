@@ -259,6 +259,33 @@ public unsafe class ProtectionRestoreTests
     }
 
     [Fact]
+    public void ChangeProtectionDisposable_FirstPartUnmapped_StillRestoresLaterParts()
+    {
+        if (!Polyfills.IsLinux())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * 2));
+        var second = alloc.Address + (nuint)PageSize;
+        try
+        {
+            // First page keeps the read/write/execute it was allocated with, so restoring it can't hurt
+            // whatever else gets mapped at that address once it is unmapped.
+            memory.ChangeProtection(second, PageSize, MemoryProtection.Read);
+            DisposableMemoryProtection<MemoryApi> protection = memory.ChangeProtectionDisposable(alloc.Address,
+                PageSize * 2, MemoryProtection.Read | MemoryProtection.Write);
+
+            Assert.Equal(0, Posix.munmap(alloc.Address, (nuint)PageSize));
+            Assert.Throws<MemoryPermissionException>(() => protection.Dispose());
+            Assert.Equal(MemoryProtection.Read, GetProtection(second));
+        }
+        finally
+        {
+            Posix.munmap(second, (nuint)PageSize);
+        }
+    }
+
+    [Fact]
     public void LinuxRegionLookup_IoctlAndTextParser_Agree()
     {
         if (!Polyfills.IsLinux())
