@@ -70,6 +70,65 @@ public unsafe class ProtectionRestoreTests
     }
 
     [Fact]
+    public void SafeWrite_AcrossDifferentProtections_RestoresEachPage()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * 2));
+        try
+        {
+            var secondPage = alloc.Address + (nuint)PageSize;
+            memory.ChangeProtection(alloc.Address, PageSize, MemoryProtection.Read | MemoryProtection.Write);
+            memory.ChangeProtection(secondPage, PageSize, MemoryProtection.Read);
+
+            var data = new byte[] { 9, 8, 7, 6 };
+            memory.SafeWrite(secondPage - 2, data);
+
+            Assert.Equal(data, new ReadOnlySpan<byte>((void*)(secondPage - 2), data.Length).ToArray());
+            Assert.Equal(MemoryProtection.Read | MemoryProtection.Write, GetProtection(alloc.Address));
+            Assert.Equal(MemoryProtection.Read, GetProtection(secondPage));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
+    public void ChangeProtectionDisposable_AcrossDifferentProtections_RestoresEachPage()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * 2));
+        try
+        {
+            var secondPage = alloc.Address + (nuint)PageSize;
+            memory.ChangeProtection(alloc.Address, PageSize, MemoryProtection.Read | MemoryProtection.Execute);
+            memory.ChangeProtection(secondPage, PageSize, MemoryProtection.Read | MemoryProtection.Write);
+
+            using (DisposableMemoryProtection<MemoryApi> protection =
+                   memory.ChangeProtectionDisposable(alloc.Address + 1, PageSize, MemoryProtection.ReadWriteExecute))
+            {
+                Assert.Equal((MemoryProtection.Read | MemoryProtection.Execute).ToCurrentPlatform(),
+                    protection.OriginalProtection);
+                Assert.Equal(MemoryProtection.ReadWriteExecute, GetProtection(alloc.Address));
+                Assert.Equal(MemoryProtection.ReadWriteExecute, GetProtection(secondPage));
+            }
+
+            Assert.Equal(MemoryProtection.Read | MemoryProtection.Execute, GetProtection(alloc.Address));
+            Assert.Equal(MemoryProtection.Read | MemoryProtection.Write, GetProtection(secondPage));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
     public void SafeRead_NoAccessPage_ReadsAndRestores()
     {
         if (!CanCheckProtection())

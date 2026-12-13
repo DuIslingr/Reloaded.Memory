@@ -3,6 +3,7 @@ using Reloaded.Memory.Exceptions;
 using Reloaded.Memory.Native.Unix;
 using Reloaded.Memory.Native.Windows;
 using Reloaded.Memory.Structs;
+using Reloaded.Memory.Utilities;
 
 namespace Reloaded.Memory.Interfaces;
 
@@ -77,7 +78,21 @@ public static class CanChangeMemoryProtectionExtensions
         int size, MemoryProtection newProtection)
         where T : ICanChangeMemoryProtection
     {
-        nuint original = item.ChangeProtectionRaw(memoryAddress, size, newProtection.ToCurrentPlatform());
+        nuint platformProtection = newProtection.ToCurrentPlatform();
+
+        // Where the current protection can be looked up, remember it per part of the range so that
+        // a range spanning differently protected regions is restored correctly.
+        if (ProtectedAccess.TryChangeProtection(item, memoryAddress, size, platformProtection,
+                out nuint originalProtection, out MemoryRegion[]? regions))
+        {
+            return new DisposableMemoryProtection<T>
+            {
+                MemoryAddress = memoryAddress, OriginalProtection = originalProtection, Protector = item, Size = size,
+                RegionsToRestore = regions
+            };
+        }
+
+        nuint original = item.ChangeProtectionRaw(memoryAddress, size, platformProtection);
         return new DisposableMemoryProtection<T>
         {
             MemoryAddress = memoryAddress, OriginalProtection = original, Protector = item, Size = size

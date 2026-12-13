@@ -1,4 +1,5 @@
 ﻿using Reloaded.Memory.Interfaces;
+using Reloaded.Memory.Utilities;
 
 namespace Reloaded.Memory.Structs;
 
@@ -28,7 +29,21 @@ public readonly struct DisposableMemoryProtection<TProtector> : IDisposable wher
     /// </summary>
     public int Size { get; init; }
 
+    /// <summary>
+    ///     Set when the range spanned parts with different original protections; each part is restored separately.
+    /// </summary>
+    internal MemoryRegion[]? RegionsToRestore { get; init; }
+
     /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => Protector.ChangeProtectionRaw(MemoryAddress, Size, OriginalProtection);
+    public void Dispose()
+    {
+        if (RegionsToRestore == null)
+        {
+            ProtectedAccess.SetProtection(Protector, MemoryAddress, Size, OriginalProtection);
+            return;
+        }
+
+        foreach (MemoryRegion region in RegionsToRestore)
+            ProtectedAccess.SetProtection(Protector, region.Start, region.Size, region.Protection);
+    }
 }

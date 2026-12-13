@@ -47,6 +47,11 @@ public readonly unsafe partial struct ExternalMemory : ICanReadWriteMemory, ICan
     public ExternalMemory(nint processHandle) => _processHandle = processHandle;
 
     /// <summary>
+    ///     Handle (Windows) or process id (Linux) passed to the constructor.
+    /// </summary>
+    internal nint ProcessHandle => _processHandle;
+
+    /// <summary>
     ///     Creates an instance of the <see cref="ExternalMemory" /> class used to read from an
     ///     external process with a specified handle. <br/>
     ///     Note: See warning in <see cref="ExternalMemory(Process)" />.
