@@ -286,6 +286,48 @@ public unsafe class ProtectionRestoreTests
     }
 
     [Fact]
+    public void SafeWrite_ConcurrentWritesToReadOnlyPage_DoNotFault()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        MemoryAllocation alloc = memory.Allocate((nuint)PageSize);
+        try
+        {
+            memory.ChangeProtection(alloc.Address, PageSize, MemoryProtection.Read);
+
+            // Before writes were serialized, one thread restoring read-only protection while another was still
+            // copying crashed the process with an access violation.
+            var threads = new System.Threading.Thread[4];
+            for (var x = 0; x < threads.Length; x++)
+            {
+                var value = (byte)(x + 1);
+                threads[x] = new System.Threading.Thread(() =>
+                {
+                    var data = new byte[64];
+                    data.AsSpan().Fill(value);
+                    for (var y = 0; y < 2000; y++)
+                        memory.SafeWrite(alloc.Address + (nuint)(value * 64), data);
+                });
+            }
+
+            foreach (var thread in threads)
+                thread.Start();
+            foreach (var thread in threads)
+                thread.Join();
+
+            Assert.Equal(MemoryProtection.Read, GetProtection(alloc.Address));
+            for (var x = 0; x < threads.Length; x++)
+                Assert.Equal((byte)(x + 1), *(byte*)(alloc.Address + (nuint)((x + 1) * 64)));
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
     public void LinuxRegionLookup_IoctlAndTextParser_Agree()
     {
         if (!Polyfills.IsLinux())

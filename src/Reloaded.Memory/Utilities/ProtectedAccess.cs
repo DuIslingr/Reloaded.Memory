@@ -15,6 +15,12 @@ internal static unsafe class ProtectedAccess
 {
     private static int _currentProcessId;
 
+    // Held by SafeRead/SafeWrite from looking up protection until it is restored. Without it, one call could
+    // restore a page's protection while another call is still copying to it, because that call either found
+    // the page accessible thanks to the first call's temporary change or made the same change itself, and the
+    // copy would then fault.
+    private static readonly object AccessLock = new();
+
     /// <summary>
     ///     Reads or writes <paramref name="data" />, changing protection only on the parts of the range that
     ///     lack the needed access, and restoring each of those parts to its own original protection.
@@ -37,6 +43,14 @@ internal static unsafe class ProtectedAccess
         if (typeof(TMemory) == typeof(Memory) && Polyfills.IsLinux() && TryCopyLinux(address, data, write))
             return true;
 
+        lock (AccessLock)
+            return TryAccessLocked(item, process, address, data, write);
+    }
+
+    private static bool TryAccessLocked<TMemory>(TMemory item, nint process, nuint address, Span<byte> data,
+        bool write)
+        where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
+    {
         Span<MemoryRegion> buffer = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
         if (!MemoryRegions.QueryAll(process, address, data.Length, buffer, out Span<MemoryRegion> regions))
             return false;
