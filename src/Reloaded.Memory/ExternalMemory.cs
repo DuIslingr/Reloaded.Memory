@@ -76,10 +76,13 @@ public readonly unsafe partial struct ExternalMemory : ICanReadWriteMemory, ICan
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void ReadRef<T>(nuint offset, ref T value) where T : unmanaged
     {
-        void* bufferPtr = Unsafe.AsPointer(ref value);
-        var succeeded = ReadProcessMemory(offset, bufferPtr, (nuint)sizeof(T));
-        if (!succeeded)
-            ThrowHelpers.ThrowReadExternalMemoryExceptionWindows(offset, sizeof(T));
+        // value may live inside a heap object, so pin it while the native call runs.
+        fixed (T* bufferPtr = &value)
+        {
+            var succeeded = ReadProcessMemory(offset, bufferPtr, (nuint)sizeof(T));
+            if (!succeeded)
+                ThrowHelpers.ThrowReadExternalMemoryExceptionWindows(offset, sizeof(T));
+        }
     }
 
     /// <inheritdoc />
@@ -132,12 +135,13 @@ public readonly unsafe partial struct ExternalMemory : ICanReadWriteMemory, ICan
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Write<T>(nuint offset, in T item) where T : unmanaged
     {
-        ref T itemRef = ref Unsafe.AsRef(in item);
-        void* itemPtr = Unsafe.AsPointer(ref itemRef);
-
-        var succeeded = WriteProcessMemory(offset, (byte*)itemPtr, (nuint)sizeof(T));
-        if (!succeeded)
-            ThrowHelpers.ThrowWriteExternalMemoryExceptionWindows(offset, sizeof(T));
+        // item may live inside a heap object, so pin it while the native call runs.
+        fixed (T* itemPtr = &item)
+        {
+            var succeeded = WriteProcessMemory(offset, (byte*)itemPtr, (nuint)sizeof(T));
+            if (!succeeded)
+                ThrowHelpers.ThrowWriteExternalMemoryExceptionWindows(offset, sizeof(T));
+        }
     }
 
     /// <inheritdoc />

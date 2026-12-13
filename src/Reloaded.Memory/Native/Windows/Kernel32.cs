@@ -50,9 +50,6 @@ public static partial class Kernel32
     ///     <para>The function fails if the requested read operation crosses into an area of the process that is inaccessible.</para>
     /// </returns>
     [SuppressUnmanagedCodeSecurity]
-#if NET5_0_OR_GREATER
-    [SuppressGCTransition]
-#endif
 #if NET7_0_OR_GREATER
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -100,9 +97,6 @@ public static partial class Kernel32
     ///     </para>
     /// </returns>
     [SuppressUnmanagedCodeSecurity]
-    #if NET5_0_OR_GREATER
-    [SuppressGCTransition]
-    #endif
 #if NET7_0_OR_GREATER
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
