@@ -379,12 +379,12 @@ public static partial class Kernel32
     [SuppressGCTransition]
 #endif
 #if NET7_0_OR_GREATER
-    [LibraryImport("kernel32.dll")]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool VirtualFreeEx(IntPtr hProcess, UIntPtr lpAddress, UIntPtr dwSize,
         MEM_ALLOCATION_TYPE dwFreeType);
 #else
-    [DllImport("kernel32.dll")]
+    [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool VirtualFreeEx(IntPtr hProcess, UIntPtr lpAddress, UIntPtr dwSize,
         MEM_ALLOCATION_TYPE dwFreeType);
@@ -715,11 +715,11 @@ public static partial class Kernel32
     [SuppressGCTransition]
 #endif
 #if NET7_0_OR_GREATER
-    [LibraryImport("kernel32.dll")]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool VirtualFree(UIntPtr lpAddress, UIntPtr dwSize, MEM_ALLOCATION_TYPE dwFreeType);
 #else
-    [DllImport("kernel32.dll")]
+    [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool VirtualFree(UIntPtr lpAddress, UIntPtr dwSize, MEM_ALLOCATION_TYPE dwFreeType);
 #endif

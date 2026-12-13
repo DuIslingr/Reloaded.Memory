@@ -64,10 +64,10 @@ public static partial class Posix
     /// <param name="addr">Address to free.</param>
     /// <param name="length">Length of data to free.</param>
 #if NET7_0_OR_GREATER
-    [LibraryImport("libc")]
+    [LibraryImport("libc", SetLastError = true)]
     public static partial int munmap(nuint addr, nuint length);
 #else
-    [DllImport("libc")]
+    [DllImport("libc", SetLastError = true)]
     public static extern int munmap(nuint addr, nuint length);
 #endif
 
