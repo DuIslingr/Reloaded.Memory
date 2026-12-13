@@ -56,6 +56,11 @@ internal abstract class ThrowHelpers
             $"Failed to allocate memory {length} bytes, {result} errorno. GetLastError: {Marshal.GetLastWin32Error()}");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowMemoryFreeException(nuint address, nuint length)
+        => throw new MemoryAllocationException(
+            $"Failed to free memory at {address} of {length} bytes. GetLastError: {Marshal.GetLastWin32Error()}");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static void ThrowMemoryPermissionExceptionWindows(nuint memoryAddress, int size, nuint newProtection)
         => ThrowMemoryPermissionExceptionPosix(memoryAddress, size, newProtection, Marshal.GetLastWin32Error());
 

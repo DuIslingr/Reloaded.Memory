@@ -1,4 +1,5 @@
-﻿using Reloaded.Memory.Interfaces;
+﻿using Reloaded.Memory.Exceptions;
+using Reloaded.Memory.Interfaces;
 
 namespace Reloaded.Memory.Structs;
 
@@ -18,6 +19,13 @@ public readonly struct DisposableMemoryAllocation<TAllocator> : IDisposable wher
     /// </summary>
     public TAllocator Allocator { get; init; }
 
-    /// <inheritdoc />
-    public void Dispose() => Allocator.Free(Allocation);
+    /// <summary>
+    ///     Frees the allocation.
+    /// </summary>
+    /// <exception cref="MemoryAllocationException">The allocator failed to free the memory.</exception>
+    public void Dispose()
+    {
+        if (!Allocator.Free(Allocation))
+            ThrowHelpers.ThrowMemoryFreeException(Allocation.Address, Allocation.Length);
+    }
 }
