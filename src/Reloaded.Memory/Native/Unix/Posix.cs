@@ -229,7 +229,9 @@ public static partial class Posix
         IoVec local = new() { iov_base = localIov, iov_len = numBytes };
         IoVec remote = new() { iov_base = remoteIov, iov_len = numBytes };
         // A partial transfer (e.g. the range runs into an unmapped page) returns the bytes copied, not -1.
-        return process_vm_readv((int)processId, &local, 1, &remote, 1, 0) == (nint)numBytes;
+        // Check for -1 first: it would otherwise match a numBytes of nuint.MaxValue.
+        nint result = process_vm_readv((int)processId, &local, 1, &remote, 1, 0);
+        return result >= 0 && (nuint)result == numBytes;
     }
 
     /// <summary>
@@ -248,6 +250,8 @@ public static partial class Posix
         IoVec remote = new() { iov_base = remoteIov, iov_len = numBytes };
         IoVec local = new() { iov_base = localIov, iov_len = numBytes };
         // A partial transfer (e.g. the range runs into a read-only page) returns the bytes copied, not -1.
-        return process_vm_writev((int)processId, &local, 1, &remote, 1, 0) == (nint)numBytes;
+        // Check for -1 first: it would otherwise match a numBytes of nuint.MaxValue.
+        nint result = process_vm_writev((int)processId, &local, 1, &remote, 1, 0);
+        return result >= 0 && (nuint)result == numBytes;
     }
 }
