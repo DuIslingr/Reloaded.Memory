@@ -99,24 +99,34 @@ public readonly unsafe partial struct ExternalMemory : ICanReadWriteMemory, ICan
         {
             // Hot path.
             var bufferPtr = stackalloc byte[structSize];
-            ReadWithMarshallingImpl(offset, value, bufferPtr, structSize);
+            ReadWithMarshallingImpl(offset, ref value, bufferPtr, structSize);
         }
         else
         {
             // Cold path.
             using DisposableMemoryAllocation<Memory> alloc = new Memory().AllocateDisposable((UIntPtr)structSize);
-            ReadWithMarshallingImpl(offset, value, (byte*)alloc.Allocation.Address, structSize);
+            ReadWithMarshallingImpl(offset, ref value, (byte*)alloc.Allocation.Address, structSize);
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void ReadWithMarshallingImpl<T>(nuint offset, [DisallowNull] T value, byte* bufferPtr, int structSize)
+    private void ReadWithMarshallingImpl<
+#if NET5_0_OR_GREATER
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors |
+                                    DynamicallyAccessedMemberTypes.NonPublicConstructors)]
+#endif
+        T>(nuint offset, [DisallowNull] ref T value, byte* bufferPtr, int structSize)
     {
         var succeeded = ReadProcessMemory(offset, bufferPtr, (nuint)structSize);
         if (!succeeded)
             ThrowHelpers.ThrowReadExternalMemoryExceptionWindows(offset, structSize);
 
-        Marshal.PtrToStructure((nint)bufferPtr, value);
+        // The in-place overload rejects boxed value types and could not hand a copy back anyway,
+        // so value types get a fresh instance. Classes are still filled in place, as before.
+        if (typeof(T).IsValueType)
+            value = Marshal.PtrToStructure<T>((nint)bufferPtr)!;
+        else
+            Marshal.PtrToStructure((nint)bufferPtr, value);
     }
 
     /// <inheritdoc />
