@@ -802,6 +802,22 @@ public static partial class Kernel32
 #endif
 
     /// <summary>
+    ///     Retrieves the process identifier of the specified process.
+    /// </summary>
+    /// <param name="hProcess">
+    ///     Handle to the process. It needs PROCESS_QUERY_INFORMATION or PROCESS_QUERY_LIMITED_INFORMATION access.
+    /// </param>
+    /// <returns>The process identifier, or 0 on failure.</returns>
+    [SuppressUnmanagedCodeSecurity]
+#if NET7_0_OR_GREATER
+    [LibraryImport("kernel32.dll")]
+    internal static partial uint GetProcessId(IntPtr hProcess);
+#else
+    [DllImport("kernel32.dll")]
+    internal static extern uint GetProcessId(IntPtr hProcess);
+#endif
+
+    /// <summary>
     ///     Information about a range of pages, filled by <see cref="VirtualQueryEx" />.
     ///     Natural alignment gives the right layout for both 32-bit and 64-bit processes.
     /// </summary>

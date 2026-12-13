@@ -91,6 +91,11 @@ public readonly unsafe partial struct ExternalMemory : ICanReadWriteMemory, ICan
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    ///     When this instance targets another process, fields that marshal as pointers (for example strings or
+    ///     arrays without an inline <see cref="MarshalAsAttribute" /> layout) hold addresses in that process, and
+    ///     unmarshalling would follow them in this one. Only use types with inline layouts in that case.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void ReadWithMarshalling<
 #if NET5_0_OR_GREATER
@@ -160,6 +165,15 @@ public readonly unsafe partial struct ExternalMemory : ICanReadWriteMemory, ICan
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    ///     Fields that marshal as pointers (for example strings, arrays or classes without an inline
+    ///     <see cref="MarshalAsAttribute" /> layout) are allocated in this process. When this instance targets another
+    ///     process, those allocations are freed once the copy is done, so the target receives pointers that are not
+    ///     valid in its address space. Use inline layouts (<see cref="UnmanagedType.ByValTStr" />,
+    ///     <see cref="UnmanagedType.ByValArray" />) for data that should reach another process. When this instance
+    ///     targets the current process, the allocations are kept and belong to the written structure, as with
+    ///     <see cref="Memory.WriteWithMarshalling{T}" />.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteWithMarshalling<T>(nuint offset, [DisallowNull] in T item)
     {
@@ -168,24 +182,65 @@ public readonly unsafe partial struct ExternalMemory : ICanReadWriteMemory, ICan
         {
             // Hot Path
             var bufferPtr = stackalloc byte[structSize];
-            Marshal.StructureToPtr<T>(item, (nint)bufferPtr, false);
-            WriteWithMarshallingImpl((byte*)offset, bufferPtr, structSize);
+            WriteWithMarshallingImpl(offset, item, bufferPtr, structSize);
         }
         else
         {
             // Cold Path
             using DisposableMemoryAllocation<Memory> alloc = new Memory().AllocateDisposable((UIntPtr)structSize);
-            Marshal.StructureToPtr<T>(item, (nint)alloc.Allocation.Address, false);
-            WriteWithMarshallingImpl((byte*)offset, (byte*)alloc.Allocation.Address, structSize);
+            WriteWithMarshallingImpl(offset, item, (byte*)alloc.Allocation.Address, structSize);
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteWithMarshallingImpl(byte* offset, byte* itemPtr, int structSize)
+    private void WriteWithMarshallingImpl<T>(nuint offset, [DisallowNull] in T item, byte* bufferPtr, int structSize)
     {
-        var succeeded = WriteProcessMemory((nuint)offset, itemPtr, (nuint)structSize);
+        Marshal.StructureToPtr(item, (nint)bufferPtr, false);
+        var succeeded = WriteProcessMemory(offset, bufferPtr, (nuint)structSize);
+
+        // StructureToPtr allocates whatever the fields point to (strings, arrays...) in this process.
+        // In the current process the written copy now owns them, the same as Memory.WriteWithMarshalling.
+        // In another process the pointers mean nothing, so free them instead of leaking them.
+        // After a failed write nothing owns them either.
+        if (!succeeded || !TargetsCurrentProcess())
+            Marshal.DestroyStructure((nint)bufferPtr, item.GetType());
+
         if (!succeeded)
-            ThrowHelpers.ThrowWriteExternalMemoryExceptionWindows((nuint)offset, structSize);
+            ThrowHelpers.ThrowWriteExternalMemoryExceptionWindows(offset, structSize);
+    }
+
+    /// <summary>
+    ///     True if this instance reads and writes the memory of the process it runs in.
+    ///     Returns true when that cannot be determined, so marshalled data is never freed while still in use.
+    /// </summary>
+    private bool TargetsCurrentProcess()
+    {
+        if (Polyfills.IsWindows())
+        {
+            // -1 is the pseudo handle returned by GetCurrentProcess.
+            if (_processHandle == -1)
+                return true;
+
+            var processId = GetProcessId(_processHandle);
+            return processId == 0 || processId == (uint)CurrentProcess.Id;
+        }
+
+        return _processHandle == CurrentProcess.Id;
+    }
+
+    private static class CurrentProcess
+    {
+#if NET5_0_OR_GREATER
+        public static int Id => Environment.ProcessId;
+#else
+        public static readonly int Id = GetId();
+
+        private static int GetId()
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.Id;
+        }
+#endif
     }
 
     /// <inheritdoc />
