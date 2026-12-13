@@ -38,9 +38,15 @@ internal struct MemoryRegion
 internal static unsafe class MemoryRegions
 {
     /// <summary>
-    ///     Number of regions to reserve on the stack; ranges made of more parts than this use the old behaviour.
+    ///     Number of regions to reserve on the stack; ranges made of more parts than this query again into a larger
+    ///     buffer, see <see cref="QueryAll" />.
     /// </summary>
     internal const int MaxRegions = 16;
+
+    /// <summary>
+    ///     Returned by <see cref="Query" /> when the range has more parts than the buffer can hold.
+    /// </summary>
+    internal const int TooManyRegions = -3;
 
     private const int VmRegionBasicInfo64 = 9;
     private const int VmRegionBasicInfoCount64 = 9;
@@ -68,8 +74,9 @@ internal static unsafe class MemoryRegions
     /// <param name="size">Length of the range.</param>
     /// <param name="regions">Receives the parts, in address order.</param>
     /// <returns>
-    ///     The number of parts, or -1 if the protection is unknown, any of the range is not committed/mapped,
-    ///     or the range has more than <paramref name="regions" />.Length parts.
+    ///     The number of parts, <see cref="TooManyRegions" /> if the range has more than
+    ///     <paramref name="regions" />.Length parts, or -1 if the protection is unknown or any of the range is not
+    ///     committed/mapped.
     /// </returns>
     internal static int Query(nint processHandle, nuint address, int size, Span<MemoryRegion> regions)
     {
@@ -114,6 +121,39 @@ internal static unsafe class MemoryRegions
         }
 
         return -1;
+    }
+
+    /// <summary>
+    ///     Like <see cref="Query" />, but when the range has more parts than <paramref name="buffer" /> holds,
+    ///     queries again into larger heap arrays until all parts fit.
+    /// </summary>
+    /// <param name="processHandle">Windows process handle; ignored elsewhere.</param>
+    /// <param name="address">Start of the range.</param>
+    /// <param name="size">Length of the range.</param>
+    /// <param name="buffer">Initial buffer, usually on the stack.</param>
+    /// <param name="regions">Receives every part, in address order; empty if the lookup failed.</param>
+    /// <returns>False if the protection is unknown or any of the range is not committed/mapped.</returns>
+    internal static bool QueryAll(nint processHandle, nuint address, int size, Span<MemoryRegion> buffer,
+        out Span<MemoryRegion> regions)
+    {
+        while (true)
+        {
+            var count = Query(processHandle, address, size, buffer);
+            if (count > 0)
+            {
+                regions = buffer.Slice(0, count);
+                return true;
+            }
+
+            if (count != TooManyRegions)
+            {
+                regions = default;
+                return false;
+            }
+
+            // The number of mappings in a process is bounded, so this ends.
+            buffer = new MemoryRegion[Math.Max(buffer.Length * 4, MaxRegions)];
+        }
     }
 
     /// <summary>
@@ -175,7 +215,7 @@ internal static unsafe class MemoryRegions
         while (cursor < end)
         {
             if (count == regions.Length)
-                return -1;
+                return TooManyRegions;
 
             Kernel32.MEMORY_BASIC_INFORMATION info;
             if (Kernel32.VirtualQueryEx(processHandle, cursor, &info, (nuint)sizeof(Kernel32.MEMORY_BASIC_INFORMATION)) == 0)
@@ -220,7 +260,7 @@ internal static unsafe class MemoryRegions
         while (cursor < end)
         {
             if (count == regions.Length)
-                return -1;
+                return TooManyRegions;
 
             ulong regionAddress = cursor;
             ulong regionSize = 0;
@@ -265,7 +305,7 @@ internal static unsafe class MemoryRegions
         while (cursor < end)
         {
             if (count == regions.Length)
-                return -1;
+                return TooManyRegions;
 
             // Query flags 0: only the VMA covering the address; fails with ENOENT on a hole.
             var query = new Posix.ProcmapQuery { Size = (ulong)sizeof(Posix.ProcmapQuery), QueryAddr = cursor };
@@ -366,7 +406,7 @@ internal static unsafe class MemoryRegions
                         return -1;
 
                     if (count == regions.Length)
-                        return -1;
+                        return TooManyRegions;
 
                     var partEnd = regionEnd < end ? regionEnd : end;
                     regions[count++] = new MemoryRegion(cursor, partEnd, protection);

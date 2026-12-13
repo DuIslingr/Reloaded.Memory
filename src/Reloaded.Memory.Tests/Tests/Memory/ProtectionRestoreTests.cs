@@ -183,6 +183,58 @@ public unsafe class ProtectionRestoreTests
     }
 
     [Fact]
+    public void ChangeProtectionDisposable_MoreAlternatingPartsThanStackBuffer_RestoresEachPage()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        var pages = MemoryRegions.MaxRegions + 1;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * pages));
+        try
+        {
+            SetAlternatingProtection(memory, alloc.Address, pages);
+
+            using (memory.ChangeProtectionDisposable(alloc.Address, PageSize * pages, MemoryProtection.ReadWriteExecute))
+                Assert.Equal(MemoryProtection.ReadWriteExecute, GetProtection(alloc.Address + (nuint)PageSize));
+
+            AssertAlternatingProtection(alloc.Address, pages);
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
+    public void SafeWrite_MoreAlternatingPartsThanStackBuffer_WritesAndRestoresEachPage()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        MemoryApi memory = MemoryApi.Instance;
+        var pages = MemoryRegions.MaxRegions + 1;
+        MemoryAllocation alloc = memory.Allocate((nuint)(PageSize * pages));
+        try
+        {
+            SetAlternatingProtection(memory, alloc.Address, pages);
+
+            var data = new byte[PageSize * pages];
+            for (var x = 0; x < data.Length; x++)
+                data[x] = (byte)x;
+
+            memory.SafeWrite(alloc.Address, data);
+
+            Assert.Equal(data, new ReadOnlySpan<byte>((void*)alloc.Address, data.Length).ToArray());
+            AssertAlternatingProtection(alloc.Address, pages);
+        }
+        finally
+        {
+            memory.Free(alloc);
+        }
+    }
+
+    [Fact]
     public void ChangeProtectionRaw_EmptyOrNegativeSizeAtUnalignedAddress_DoesNotChangePage()
     {
         if (!Polyfills.IsLinux())
@@ -246,6 +298,21 @@ public unsafe class ProtectionRestoreTests
             MemoryRegions.ProcmapQueryUnavailable = wasUnavailable;
             memory.Free(alloc);
         }
+    }
+
+    // Even pages read-only, odd pages read/write, so no two neighbouring pages share a protection.
+    private static void SetAlternatingProtection(MemoryApi memory, nuint address, int pages)
+    {
+        for (var x = 0; x < pages; x++)
+            memory.ChangeProtection(address + (nuint)(PageSize * x), PageSize,
+                x % 2 == 0 ? MemoryProtection.Read : MemoryProtection.Read | MemoryProtection.Write);
+    }
+
+    private static void AssertAlternatingProtection(nuint address, int pages)
+    {
+        for (var x = 0; x < pages; x++)
+            Assert.Equal(x % 2 == 0 ? MemoryProtection.Read : MemoryProtection.Read | MemoryProtection.Write,
+                GetProtection(address + (nuint)(PageSize * x)));
     }
 
     private static bool CanCheckProtection() => Polyfills.IsWindows() || Polyfills.IsLinux();

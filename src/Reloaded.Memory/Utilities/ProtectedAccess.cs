@@ -36,12 +36,10 @@ internal static unsafe class ProtectedAccess
         if (typeof(TMemory) == typeof(Memory) && Polyfills.IsLinux() && TryCopyLinux(address, data, write))
             return true;
 
-        Span<MemoryRegion> regions = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
-        var count = MemoryRegions.Query(process, address, data.Length, regions);
-        if (count <= 0)
+        Span<MemoryRegion> buffer = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
+        if (!MemoryRegions.QueryAll(process, address, data.Length, buffer, out Span<MemoryRegion> regions))
             return false;
 
-        regions = regions.Slice(0, count);
         var needsChange = false;
         foreach (MemoryRegion region in regions)
             needsChange |= !HasAccess(region.Protection, write);
@@ -98,24 +96,25 @@ internal static unsafe class ProtectedAccess
         if (!TryGetProcess(item, out var process))
             return false;
 
-        Span<MemoryRegion> regions = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
-        var count = MemoryRegions.Query(process, address, size, regions);
-        if (count <= 0)
+        Span<MemoryRegion> buffer = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
+        if (!MemoryRegions.QueryAll(process, address, size, buffer, out Span<MemoryRegion> regions))
             return false;
 
-        regions = regions.Slice(0, count);
-        SetProtection(item, address, (nuint)size, newProtection);
-
-        originalProtection = regions[0].Protection;
+        // Record everything needed to restore before changing anything, so a failure here leaves memory untouched.
+        var firstProtection = regions[0].Protection;
+        MemoryRegion[]? snapshot = null;
         foreach (MemoryRegion region in regions)
         {
-            if (region.Protection == originalProtection)
+            if (region.Protection == firstProtection)
                 continue;
 
-            regionsToRestore = regions.ToArray();
+            snapshot = regions.ToArray();
             break;
         }
 
+        SetProtection(item, address, (nuint)size, newProtection);
+        originalProtection = firstProtection;
+        regionsToRestore = snapshot;
         return true;
     }
 
