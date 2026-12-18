@@ -50,9 +50,6 @@ public static partial class Kernel32
     ///     <para>The function fails if the requested read operation crosses into an area of the process that is inaccessible.</para>
     /// </returns>
     [SuppressUnmanagedCodeSecurity]
-#if NET5_0_OR_GREATER
-    [SuppressGCTransition]
-#endif
 #if NET7_0_OR_GREATER
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -100,9 +97,6 @@ public static partial class Kernel32
     ///     </para>
     /// </returns>
     [SuppressUnmanagedCodeSecurity]
-    #if NET5_0_OR_GREATER
-    [SuppressGCTransition]
-    #endif
 #if NET7_0_OR_GREATER
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -385,12 +379,12 @@ public static partial class Kernel32
     [SuppressGCTransition]
 #endif
 #if NET7_0_OR_GREATER
-    [LibraryImport("kernel32.dll")]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool VirtualFreeEx(IntPtr hProcess, UIntPtr lpAddress, UIntPtr dwSize,
         MEM_ALLOCATION_TYPE dwFreeType);
 #else
-    [DllImport("kernel32.dll")]
+    [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool VirtualFreeEx(IntPtr hProcess, UIntPtr lpAddress, UIntPtr dwSize,
         MEM_ALLOCATION_TYPE dwFreeType);
@@ -721,11 +715,11 @@ public static partial class Kernel32
     [SuppressGCTransition]
 #endif
 #if NET7_0_OR_GREATER
-    [LibraryImport("kernel32.dll")]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool VirtualFree(UIntPtr lpAddress, UIntPtr dwSize, MEM_ALLOCATION_TYPE dwFreeType);
 #else
-    [DllImport("kernel32.dll")]
+    [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool VirtualFree(UIntPtr lpAddress, UIntPtr dwSize, MEM_ALLOCATION_TYPE dwFreeType);
 #endif
@@ -787,6 +781,57 @@ public static partial class Kernel32
     public static extern bool VirtualProtect(UIntPtr lpAddress, UIntPtr dwSize, MEM_PROTECTION flNewProtect,
         out MEM_PROTECTION lpflOldProtect);
 #endif
+
+    /// <summary>
+    ///     Retrieves information about a range of pages within the virtual address space of a specified process.
+    /// </summary>
+    /// <param name="hProcess">Handle of the process to query.</param>
+    /// <param name="lpAddress">Address to query.</param>
+    /// <param name="lpBuffer">Receives the information.</param>
+    /// <param name="dwLength">Size of <paramref name="lpBuffer" />.</param>
+    /// <returns>Number of bytes written to <paramref name="lpBuffer" />, or 0 on failure.</returns>
+    [SuppressUnmanagedCodeSecurity]
+#if NET7_0_OR_GREATER
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    internal static unsafe partial nuint VirtualQueryEx(IntPtr hProcess, UIntPtr lpAddress,
+        MEMORY_BASIC_INFORMATION* lpBuffer, UIntPtr dwLength);
+#else
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern unsafe nuint VirtualQueryEx(IntPtr hProcess, UIntPtr lpAddress,
+        MEMORY_BASIC_INFORMATION* lpBuffer, UIntPtr dwLength);
+#endif
+
+    /// <summary>
+    ///     Retrieves the process identifier of the specified process.
+    /// </summary>
+    /// <param name="hProcess">
+    ///     Handle to the process. It needs PROCESS_QUERY_INFORMATION or PROCESS_QUERY_LIMITED_INFORMATION access.
+    /// </param>
+    /// <returns>The process identifier, or 0 on failure.</returns>
+    [SuppressUnmanagedCodeSecurity]
+#if NET7_0_OR_GREATER
+    [LibraryImport("kernel32.dll")]
+    internal static partial uint GetProcessId(IntPtr hProcess);
+#else
+    [DllImport("kernel32.dll")]
+    internal static extern uint GetProcessId(IntPtr hProcess);
+#endif
+
+    /// <summary>
+    ///     Information about a range of pages, filled by <see cref="VirtualQueryEx" />.
+    ///     Natural alignment gives the right layout for both 32-bit and 64-bit processes.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MEMORY_BASIC_INFORMATION
+    {
+        public nuint BaseAddress;
+        public nuint AllocationBase;
+        public uint AllocationProtect;
+        public nuint RegionSize;
+        public uint State;
+        public uint Protect;
+        public uint Type;
+    }
 
     /// <summary>The type of memory allocation.</summary>
     [Flags]

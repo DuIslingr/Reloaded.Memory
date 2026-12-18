@@ -160,15 +160,43 @@ public unsafe partial struct Memory : ICanReadWriteMemory, ICanAllocateMemory, I
 
         if (Polyfills.IsLinux() || Polyfills.IsMacOS())
         {
-            var result = Posix.mprotect(memoryAddress, (nuint)size, (UnixMemoryProtection)newProtection);
-            if (result != 0)
-                ThrowHelpers.ThrowMemoryPermissionExceptionPosix(memoryAddress, size, newProtection, result);
+            // Check before the conversion to nuint below turns a negative size into a huge or empty range.
+            if (size < 0)
+                ThrowHelpers.ThrowMemoryPermissionExceptionNegativeSize(memoryAddress, size, newProtection);
 
-            return newProtection;
+            // mprotect does not report the old protection, so look it up first (first page, like VirtualProtect).
+            // If it can't be found, fall back to the old behaviour of returning the requested value.
+            nuint oldProtection = MemoryRegions.GetUnixProtection(memoryAddress) ?? newProtection;
+            SetProtectionUnix(memoryAddress, (nuint)size, newProtection);
+            return oldProtection;
         }
 
         ThrowHelpers.ThrowPlatformNotSupportedException();
         return UIntPtr.Zero;
+    }
+
+    /// <summary>
+    ///     Calls mprotect on every page touched by the given range.
+    /// </summary>
+    /// <param name="memoryAddress">Start of the range; need not be page aligned.</param>
+    /// <param name="size">Length of the range; 0 changes nothing.</param>
+    /// <param name="newProtection">New <see cref="UnixMemoryProtection" /> value.</param>
+    internal static void SetProtectionUnix(nuint memoryAddress, nuint size, nuint newProtection)
+    {
+        // An empty range touches no page; aligning it below would turn it into a whole page.
+        if (size == 0)
+            return;
+
+        // mprotect fails with EINVAL unless the address is page aligned.
+        var pageMask = (nuint)Environment.SystemPageSize - 1;
+        var alignedAddress = memoryAddress & ~pageMask;
+        var alignedSize = size + (memoryAddress - alignedAddress);
+        if (alignedSize < size)
+            ThrowHelpers.ThrowMemoryPermissionExceptionPosix(memoryAddress, size, newProtection, -1);
+
+        var result = Posix.mprotect(alignedAddress, alignedSize, (UnixMemoryProtection)newProtection);
+        if (result != 0)
+            ThrowHelpers.ThrowMemoryPermissionExceptionPosix(memoryAddress, size, newProtection, result);
     }
 
     #endregion ICanChangeMemoryProtection

@@ -64,10 +64,10 @@ public static partial class Posix
     /// <param name="addr">Address to free.</param>
     /// <param name="length">Length of data to free.</param>
 #if NET7_0_OR_GREATER
-    [LibraryImport("libc")]
+    [LibraryImport("libc", SetLastError = true)]
     public static partial int munmap(nuint addr, nuint length);
 #else
-    [DllImport("libc")]
+    [DllImport("libc", SetLastError = true)]
     public static extern int munmap(nuint addr, nuint length);
 #endif
 
@@ -112,6 +112,76 @@ public static partial class Posix
 #endif
 
     /// <summary>
+    ///     Opens a file.
+    /// </summary>
+    /// <param name="path">Null terminated path.</param>
+    /// <param name="flags">Open flags.</param>
+    /// <returns>File descriptor, or -1 on error.</returns>
+    [DllImport("libc", SetLastError = true)]
+    internal static extern unsafe int open(byte* path, int flags);
+
+    /// <summary>
+    ///     Closes a file descriptor.
+    /// </summary>
+    /// <param name="fd">File descriptor.</param>
+    /// <returns>0 on success.</returns>
+    [DllImport("libc")]
+    internal static extern int close(int fd);
+
+    /// <summary>
+    ///     Device specific control call.
+    /// </summary>
+    /// <param name="fd">File descriptor.</param>
+    /// <param name="request">Request code.</param>
+    /// <param name="arg">Request argument.</param>
+    /// <returns>-1 on error.</returns>
+    [DllImport("libc", SetLastError = true)]
+    internal static extern unsafe int ioctl(int fd, nuint request, void* arg);
+
+    /// <summary>
+    ///     Linux 6.11+: argument of the PROCMAP_QUERY ioctl on /proc/PID/maps.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ProcmapQuery
+    {
+        public ulong Size;
+        public ulong QueryFlags;
+        public ulong QueryAddr;
+        public ulong VmaStart;
+        public ulong VmaEnd;
+        public ulong VmaFlags;
+        public ulong VmaPageSize;
+        public ulong VmaOffset;
+        public ulong Inode;
+        public uint DevMajor;
+        public uint DevMinor;
+        public uint VmaNameSize;
+        public uint BuildIdSize;
+        public ulong VmaNameAddr;
+        public ulong BuildIdAddr;
+    }
+
+    /// <summary>
+    ///     macOS: returns the task port of the calling task.
+    /// </summary>
+    [DllImport("libc")]
+    internal static extern uint task_self_trap();
+
+    /// <summary>
+    ///     macOS: describes the memory region containing, or the first region after, <paramref name="address" />.
+    /// </summary>
+    /// <param name="targetTask">Task port.</param>
+    /// <param name="address">In: address to look up. Out: start of the region found.</param>
+    /// <param name="size">Out: size of the region found.</param>
+    /// <param name="flavor">Kind of information to return.</param>
+    /// <param name="info">Receives the information.</param>
+    /// <param name="infoCount">In: size of <paramref name="info" /> in ints. Out: ints written.</param>
+    /// <param name="objectName">Out: unused, always null.</param>
+    [DllImport("libc")]
+    internal static extern unsafe int mach_vm_region(uint targetTask, ulong* address, ulong* size, int flavor,
+        int* info, uint* infoCount, uint* objectName);
+
+    /// <summary>
     ///     Size and length tuple for Unix memory operations.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -153,12 +223,15 @@ public static partial class Posix
     /// <param name="remoteIov">Remote memory address.</param>
     /// <param name="localIov">Local memory address.</param>
     /// <param name="numBytes">Memory size.</param>
-    /// <returns>True on success, else false.</returns>
+    /// <returns>True if all <paramref name="numBytes" /> bytes were read, else false.</returns>
     public static unsafe bool process_vm_readv_k32_2(nint processId, nuint remoteIov, nuint localIov, nuint numBytes)
     {
         IoVec local = new() { iov_base = localIov, iov_len = numBytes };
         IoVec remote = new() { iov_base = remoteIov, iov_len = numBytes };
-        return process_vm_readv((int)processId, &local, 1, &remote, 1, 0) != new IntPtr(-1);
+        // A partial transfer (e.g. the range runs into an unmapped page) returns the bytes copied, not -1.
+        // Check for -1 first: it would otherwise match a numBytes of nuint.MaxValue.
+        nint result = process_vm_readv((int)processId, &local, 1, &remote, 1, 0);
+        return result >= 0 && (nuint)result == numBytes;
     }
 
     /// <summary>
@@ -171,11 +244,14 @@ public static partial class Posix
     /// <param name="remoteIov">Local memory address.</param>
     /// <param name="localIov">Remote memory address.</param>
     /// <param name="numBytes">Memory size.</param>
-    /// <returns>True on success, else false.</returns>
+    /// <returns>True if all <paramref name="numBytes" /> bytes were written, else false.</returns>
     public static unsafe bool process_vm_writev_k32(nint processId, nuint remoteIov, nuint localIov, nuint numBytes)
     {
         IoVec remote = new() { iov_base = remoteIov, iov_len = numBytes };
         IoVec local = new() { iov_base = localIov, iov_len = numBytes };
-        return process_vm_writev((int)processId, &local, 1, &remote, 1, 0) != new IntPtr(-1);
+        // A partial transfer (e.g. the range runs into a read-only page) returns the bytes copied, not -1.
+        // Check for -1 first: it would otherwise match a numBytes of nuint.MaxValue.
+        nint result = process_vm_writev((int)processId, &local, 1, &remote, 1, 0);
+        return result >= 0 && (nuint)result == numBytes;
     }
 }

@@ -784,7 +784,7 @@ Reloaded.Memory.Utilities.Pinnable<T>.Pointer.get -> T*
 Reloaded.Memory.Utilities.Pinnable<T>.Value.get -> T
 Reloaded.Memory.Utilities.Pinnable<T>.~Pinnable() -> void
 Reloaded.Memory.Utilities.TypeInfo
-static extern Reloaded.Memory.Native.Unix.Posix.munmap(nuint addr, nuint length) -> int
+static Reloaded.Memory.Native.Unix.Posix.munmap(nuint addr, nuint length) -> int
 static extern Reloaded.Memory.Native.Unix.Posix.process_vm_readv(int pid, Reloaded.Memory.Native.Unix.Posix.IoVec* local_iov, ulong liovcnt, Reloaded.Memory.Native.Unix.Posix.IoVec* remote_iov, ulong riovcnt, ulong flags) -> nint
 static extern Reloaded.Memory.Native.Unix.Posix.process_vm_writev(int pid, Reloaded.Memory.Native.Unix.Posix.IoVec* local_iov, ulong liovcnt, Reloaded.Memory.Native.Unix.Posix.IoVec* remote_iov, ulong riovcnt, ulong flags) -> nint
 static extern Reloaded.Memory.Native.Unix.Posix.sysconf(int name) -> long

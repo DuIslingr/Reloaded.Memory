@@ -56,6 +56,11 @@ internal abstract class ThrowHelpers
             $"Failed to allocate memory {length} bytes, {result} errorno. GetLastError: {Marshal.GetLastWin32Error()}");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowMemoryFreeException(nuint address, nuint length)
+        => throw new MemoryAllocationException(
+            $"Failed to free memory at {address} of {length} bytes. GetLastError: {Marshal.GetLastWin32Error()}");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static void ThrowMemoryPermissionExceptionWindows(nuint memoryAddress, int size, nuint newProtection)
         => ThrowMemoryPermissionExceptionPosix(memoryAddress, size, newProtection, Marshal.GetLastWin32Error());
 
@@ -63,6 +68,16 @@ internal abstract class ThrowHelpers
     public static void ThrowMemoryPermissionExceptionPosix(nuint memoryAddress, int size, nuint newProtection,
         int result) => throw new MemoryPermissionException(
         $"Unable to change permissions for the following memory address {memoryAddress} of size {size} and permission {newProtection}. Error: {result}. SetLastError: {Marshal.GetLastWin32Error()}");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowMemoryPermissionExceptionPosix(nuint memoryAddress, nuint size, nuint newProtection,
+        int result) => throw new MemoryPermissionException(
+        $"Unable to change permissions for the following memory address {memoryAddress} of size {size} and permission {newProtection}. Error: {result}. SetLastError: {Marshal.GetLastWin32Error()}");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowMemoryPermissionExceptionNegativeSize(nuint memoryAddress, int size, nuint newProtection)
+        => throw new MemoryPermissionException(
+            $"Unable to change permissions for the following memory address {memoryAddress} of size {size} and permission {newProtection}. The size is negative.");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void ThrowArgumentOutOfRangeException(int length, int sourceIndex, int destinationIndex,
@@ -76,5 +91,8 @@ internal abstract class ThrowHelpers
 
         if (destinationIndex < 0 || destinationIndex + length > fixedArrayPtrCount)
             throw new ArgumentOutOfRangeException(nameof(destinationIndex), "Invalid destination index.");
+
+        // Callers only get here after their own range check failed, so never return to them.
+        throw new ArgumentOutOfRangeException(nameof(length), "Invalid range.");
     }
 }

@@ -3,6 +3,7 @@ using Reloaded.Memory.Exceptions;
 using Reloaded.Memory.Native.Unix;
 using Reloaded.Memory.Native.Windows;
 using Reloaded.Memory.Structs;
+using Reloaded.Memory.Utilities;
 
 namespace Reloaded.Memory.Interfaces;
 
@@ -77,7 +78,21 @@ public static class CanChangeMemoryProtectionExtensions
         int size, MemoryProtection newProtection)
         where T : ICanChangeMemoryProtection
     {
-        nuint original = item.ChangeProtectionRaw(memoryAddress, size, newProtection.ToCurrentPlatform());
+        nuint platformProtection = newProtection.ToCurrentPlatform();
+
+        // Where the current protection can be looked up, remember it per part of the range so that
+        // a range spanning differently protected regions is restored correctly.
+        if (ProtectedAccess.TryChangeProtection(item, memoryAddress, size, platformProtection,
+                out nuint originalProtection, out MemoryRegion[]? regions))
+        {
+            return new DisposableMemoryProtection<T>
+            {
+                MemoryAddress = memoryAddress, OriginalProtection = originalProtection, Protector = item, Size = size,
+                RegionsToRestore = regions
+            };
+        }
+
+        nuint original = item.ChangeProtectionRaw(memoryAddress, size, platformProtection);
         return new DisposableMemoryProtection<T>
         {
             MemoryAddress = memoryAddress, OriginalProtection = original, Protector = item, Size = size
@@ -85,7 +100,8 @@ public static class CanChangeMemoryProtectionExtensions
     }
 
     /// <summary>
-    ///     Writes data to the specified memory address, temporarily changing the memory permissions to read/write/execute.
+    ///     Writes data to the specified memory address, temporarily changing the memory permissions to read/write/execute
+    ///     where the memory is not already writable.
     /// </summary>
     /// <param name="item">
     ///     Item inheriting from both <see cref="ICanChangeMemoryProtection" /> and
@@ -100,14 +116,11 @@ public static class CanChangeMemoryProtectionExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SafeWrite<TMemory>(this TMemory item, nuint memoryAddress, Span<byte> data)
         where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
-    {
-        using DisposableMemoryProtection<TMemory> permissions =
-            item.ChangeProtectionDisposable(memoryAddress, data.Length, MemoryProtection.ReadWriteExecute);
-        item.WriteRaw(memoryAddress, data);
-    }
+        => ProtectedAccess.SafeAccess(item, memoryAddress, data, true);
 
     /// <summary>
-    ///     Reads data into the span, temporarily changing the memory permissions to read/write/execute.
+    ///     Reads data into the span, temporarily changing the memory permissions to read/write/execute
+    ///     where the memory is not already readable.
     /// </summary>
     /// <param name="item">
     ///     Item inheriting from both <see cref="ICanChangeMemoryProtection" /> and
@@ -122,9 +135,5 @@ public static class CanChangeMemoryProtectionExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SafeRead<TMemory>(this TMemory item, nuint memoryAddress, Span<byte> data)
         where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
-    {
-        using DisposableMemoryProtection<TMemory> permissions =
-            item.ChangeProtectionDisposable(memoryAddress, data.Length, MemoryProtection.ReadWriteExecute);
-        item.ReadRaw(memoryAddress, data);
-    }
+        => ProtectedAccess.SafeAccess(item, memoryAddress, data, false);
 }
