@@ -116,14 +116,7 @@ public static class CanChangeMemoryProtectionExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SafeWrite<TMemory>(this TMemory item, nuint memoryAddress, Span<byte> data)
         where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
-    {
-        if (ProtectedAccess.TryAccess(item, memoryAddress, data, true))
-            return;
-
-        using DisposableMemoryProtection<TMemory> permissions =
-            item.ChangeProtectionDisposable(memoryAddress, data.Length, MemoryProtection.ReadWriteExecute);
-        item.WriteRaw(memoryAddress, data);
-    }
+        => ProtectedAccess.SafeAccess(item, memoryAddress, data, true);
 
     /// <summary>
     ///     Reads data into the span, temporarily changing the memory permissions to read/write/execute
@@ -142,12 +135,5 @@ public static class CanChangeMemoryProtectionExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SafeRead<TMemory>(this TMemory item, nuint memoryAddress, Span<byte> data)
         where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
-    {
-        if (ProtectedAccess.TryAccess(item, memoryAddress, data, false))
-            return;
-
-        using DisposableMemoryProtection<TMemory> permissions =
-            item.ChangeProtectionDisposable(memoryAddress, data.Length, MemoryProtection.ReadWriteExecute);
-        item.ReadRaw(memoryAddress, data);
-    }
+        => ProtectedAccess.SafeAccess(item, memoryAddress, data, false);
 }

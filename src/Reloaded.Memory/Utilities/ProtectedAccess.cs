@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using Reloaded.Memory.Enums;
 using Reloaded.Memory.Interfaces;
 using Reloaded.Memory.Native.Unix;
+using Reloaded.Memory.Structs;
 
 namespace Reloaded.Memory.Utilities;
 
@@ -15,36 +16,46 @@ internal static unsafe class ProtectedAccess
 {
     private static int _currentProcessId;
 
-    // Held by SafeRead/SafeWrite from looking up protection until it is restored. Without it, one call could
-    // restore a page's protection while another call is still copying to it, because that call either found
-    // the page accessible thanks to the first call's temporary change or made the same change itself, and the
-    // copy would then fault.
+    // Held by SafeRead/SafeWrite from looking up or changing protection until it is restored. Without it, one
+    // call could restore a page's protection while another call is still copying to it, because that call
+    // either found the page accessible thanks to the first call's temporary change or made the same change
+    // itself, and the copy would then fault.
     private static readonly object AccessLock = new();
 
     /// <summary>
     ///     Reads or writes <paramref name="data" />, changing protection only on the parts of the range that
     ///     lack the needed access, and restoring each of those parts to its own original protection.
+    ///     Where the current protection cannot be looked up, the whole range is made read/write/execute for the
+    ///     copy and restored with <see cref="CanChangeMemoryProtectionExtensions.ChangeProtectionDisposable{T}" />.
     /// </summary>
     /// <typeparam name="TMemory">Memory source.</typeparam>
     /// <param name="item">Memory source.</param>
     /// <param name="address">Start of the range.</param>
     /// <param name="data">Data to write, or buffer to read into.</param>
     /// <param name="write">True to write, false to read.</param>
-    /// <returns>False if the current protection could not be looked up; nothing was done and the caller should use the old path.</returns>
-    internal static bool TryAccess<TMemory>(TMemory item, nuint address, Span<byte> data, bool write)
+    internal static void SafeAccess<TMemory>(TMemory item, nuint address, Span<byte> data, bool write)
         where TMemory : ICanChangeMemoryProtection, ICanReadWriteMemory
     {
-        if (data.Length == 0 || !TryGetProcess(item, out var process))
-            return false;
+        nint process = 0;
+        var canLookUp = data.Length != 0 && TryGetProcess(item, out process);
 
         // Looking up protection on Linux means reading /proc/self/maps, which costs far more than a syscall.
         // process_vm_readv/writev on our own process copy without faulting and fail on pages that lack
         // access, so try that first and only look up protection when it fails.
-        if (typeof(TMemory) == typeof(Memory) && Polyfills.IsLinux() && TryCopyLinux(address, data, write))
-            return true;
+        if (canLookUp && typeof(TMemory) == typeof(Memory) && Polyfills.IsLinux() && TryCopyLinux(address, data, write))
+            return;
 
         lock (AccessLock)
-            return TryAccessLocked(item, process, address, data, write);
+        {
+            if (canLookUp && TryAccessLocked(item, process, address, data, write))
+                return;
+
+            // The fallback changes protection too, so it holds the lock as well: another call must not restore
+            // the protection this copy depends on.
+            using DisposableMemoryProtection<TMemory> permissions =
+                item.ChangeProtectionDisposable(address, data.Length, MemoryProtection.ReadWriteExecute);
+            Access(item, address, data, write);
+        }
     }
 
     private static bool TryAccessLocked<TMemory>(TMemory item, nint process, nuint address, Span<byte> data,

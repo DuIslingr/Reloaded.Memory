@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using Reloaded.Memory.Enums;
@@ -328,6 +329,50 @@ public unsafe class ProtectionRestoreTests
     }
 
     [Fact]
+    public void SafeWrite_ConcurrentWritesWithoutProtectionLookup_DoNotFault()
+    {
+        if (!CanCheckProtection())
+            return;
+
+        // A source other than Memory/ExternalMemory has no protection lookup, so SafeWrite changes and restores
+        // protection through ChangeProtectionDisposable. Before that path was serialized too, one thread could
+        // restore read-only protection while another was still copying (crashing the process), or record the
+        // other thread's temporary read/write/execute as the original and leave the page writable.
+        var memory = new ForwardingMemory();
+        MemoryAllocation alloc = MemoryApi.Instance.Allocate((nuint)PageSize);
+        try
+        {
+            MemoryApi.Instance.ChangeProtection(alloc.Address, PageSize, MemoryProtection.Read);
+
+            var threads = new System.Threading.Thread[4];
+            for (var x = 0; x < threads.Length; x++)
+            {
+                var value = (byte)(x + 1);
+                threads[x] = new System.Threading.Thread(() =>
+                {
+                    var data = new byte[64];
+                    data.AsSpan().Fill(value);
+                    for (var y = 0; y < 2000; y++)
+                        memory.SafeWrite(alloc.Address + (nuint)(value * 64), data);
+                });
+            }
+
+            foreach (var thread in threads)
+                thread.Start();
+            foreach (var thread in threads)
+                thread.Join();
+
+            Assert.Equal(MemoryProtection.Read, GetProtection(alloc.Address));
+            for (var x = 0; x < threads.Length; x++)
+                Assert.Equal((byte)(x + 1), *(byte*)(alloc.Address + (nuint)((x + 1) * 64)));
+        }
+        finally
+        {
+            MemoryApi.Instance.Free(alloc);
+        }
+    }
+
+    [Fact]
     public void LinuxRegionLookup_IoctlAndTextParser_Agree()
     {
         if (!Polyfills.IsLinux())
@@ -396,6 +441,41 @@ public unsafe class ProtectionRestoreTests
     }
 
     private static bool CanCheckProtection() => Polyfills.IsWindows() || Polyfills.IsLinux();
+
+    // A memory source that ProtectedAccess has no protection lookup for, forwarding everything to Memory.
+    private struct ForwardingMemory : ICanReadWriteMemory, ICanChangeMemoryProtection
+    {
+        public nuint ChangeProtectionRaw(nuint memoryAddress, int size, nuint newProtection)
+            => MemoryApi.Instance.ChangeProtectionRaw(memoryAddress, size, newProtection);
+
+        public void ReadRef<T>(nuint offset, ref T value) where T : unmanaged
+            => MemoryApi.Instance.ReadRef(offset, ref value);
+
+        public void ReadWithMarshalling<T>(nuint offset, [DisallowNull] ref T value)
+            => MemoryApi.Instance.ReadWithMarshalling(offset, ref value);
+
+        public void ReadRaw(nuint offset, Span<byte> value) => MemoryApi.Instance.ReadRaw(offset, value);
+
+        public void Write<T>(nuint offset, in T item) where T : unmanaged => MemoryApi.Instance.Write(offset, item);
+
+        public void WriteWithMarshalling<T>(nuint offset, [DisallowNull] in T item)
+            => MemoryApi.Instance.WriteWithMarshalling(offset, item);
+
+        public void WriteRaw(nuint offset, Span<byte> data) => MemoryApi.Instance.WriteRaw(offset, data);
+
+        public TData Read<TData>(nuint offset) where TData : unmanaged => MemoryApi.Instance.Read<TData>(offset);
+
+        public void Read<TData>(nuint offset, out TData value) where TData : unmanaged
+            => MemoryApi.Instance.Read(offset, out value);
+
+        public void ReadWithMarshallingOutParameter<TData>(nuint offset, out TData? value) where TData : new()
+            => MemoryApi.Instance.ReadWithMarshallingOutParameter(offset, out value);
+
+        public TData ReadWithMarshalling<TData>(nuint offset) where TData : new()
+            => MemoryApi.Instance.ReadWithMarshalling<TData>(offset);
+
+        public byte[] ReadRaw(nuint offset, int length) => MemoryApi.Instance.ReadRaw(offset, length);
+    }
 
     // Reads the current protection straight from the OS, independently of the code under test.
     private static MemoryProtection GetProtection(nuint address)
