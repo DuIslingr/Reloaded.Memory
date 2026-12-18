@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using Reloaded.Memory.Enums;
 using Reloaded.Memory.Exceptions;
 using Reloaded.Memory.Interfaces;
@@ -394,13 +395,21 @@ public unsafe class ProtectionRestoreTests
             Span<MemoryRegion> fromText = stackalloc MemoryRegion[MemoryRegions.MaxRegions];
             var ioctlCount = MemoryRegions.QueryLinuxIoctl(alloc.Address, alloc.Address + (nuint)(PageSize * 3),
                 fromIoctl);
-            if (ioctlCount == MemoryRegions.UseTextParser)
+
+            // Whether the kernel has the ioctl is decided by a probe of our own, not by the kernel version:
+            // distributions backport PROCMAP_QUERY to older kernels.
+            var kernelHasIoctl = KernelHasProcmapQuery();
+            if (kernelHasIoctl == false)
             {
-                // PROCMAP_QUERY arrived in Linux 6.11; on a newer kernel the ioctl must work.
-                Assert.True(Environment.OSVersion.Version < new Version(6, 11),
-                    $"PROCMAP_QUERY failed on kernel {Environment.OSVersion.Version}.");
+                Assert.Equal(MemoryRegions.UseTextParser, ioctlCount);
                 return;
             }
+
+            if (kernelHasIoctl == null)
+                return; // The probe was inconclusive (e.g. ioctl blocked by a sandbox); nothing to compare.
+
+            Assert.True(ioctlCount != MemoryRegions.UseTextParser,
+                $"PROCMAP_QUERY fell back to the text parser on kernel {Environment.OSVersion.Version}, which has the ioctl.");
 
             MemoryRegions.ProcmapQueryUnavailable = true;
             var textCount = MemoryRegions.Query(0, alloc.Address + 1, PageSize * 3 - 2, fromText);
@@ -422,6 +431,50 @@ public unsafe class ProtectionRestoreTests
         {
             MemoryRegions.ProcmapQueryUnavailable = wasUnavailable;
             memory.Free(alloc);
+        }
+    }
+
+    // Asks the kernel directly whether /proc/self/maps knows PROCMAP_QUERY, independently of MemoryRegions.
+    // A kernel without it fails any ioctl there with ENOTTY; one with it (Linux 6.11+, or a backport) rejects a
+    // request whose size field is 0 with EINVAL. Returns null for any other result.
+    private static bool? KernelHasProcmapQuery()
+    {
+        const int enotty = 25;
+        const int einval = 22;
+
+        // _IOWR('f', 17, struct procmap_query) from include/uapi/linux/fs.h; the struct is 104 bytes.
+        var procmapQuery = (nuint)((3u << 30) | (104u << 16) | ((uint)'f' << 8) | 17u);
+        var path = stackalloc byte[] { (byte)'/', (byte)'p', (byte)'r', (byte)'o', (byte)'c', (byte)'/', (byte)'s',
+            (byte)'e', (byte)'l', (byte)'f', (byte)'/', (byte)'m', (byte)'a', (byte)'p', (byte)'s', 0 };
+        var fd = Posix.open(path, 0);
+        Assert.True(fd >= 0, "Could not open /proc/self/maps.");
+        try
+        {
+            var argument = new byte[104];
+            fixed (byte* argumentPtr = argument)
+            {
+                if (Posix.ioctl(fd, procmapQuery, argumentPtr) == 0)
+                    return null;
+            }
+
+            var error = Marshal.GetLastWin32Error();
+            bool? result = error switch
+            {
+                enotty => false,
+                einval => true,
+                _ => null
+            };
+
+            // Mainline kernels have had it since 6.11, so there ENOTTY means the probe itself is wrong.
+            if (result == false)
+                Assert.True(Environment.OSVersion.Version < new Version(6, 11),
+                    $"The PROCMAP_QUERY probe got ENOTTY on kernel {Environment.OSVersion.Version}.");
+
+            return result;
+        }
+        finally
+        {
+            Posix.close(fd);
         }
     }
 
